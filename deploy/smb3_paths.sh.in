@@ -1,0 +1,31 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# smb3_paths.sh.in - path constants template for the SMB3 cutover.
+#
+# deploy/install_smb3.sh replaces all nine named placeholders and installs
+# the result as <SMB3_ROOT>/bin/smb3_paths.sh. The boot hook sources this file
+# BEFORE smb3_common.sh, so every absolute path is baked in and no `dirname`
+# (absent on the device) is needed at runtime.
+#
+# Values that MUST stay dynamic (dkN numbering) are the candidate volume
+# LIST below, not a single hardcoded /Volumes/dkN share path.
+# ---------------------------------------------------------------------------
+
+ROOT_DIR='{{SMB3_ROOT}}'
+SMB3_ROOT=${ROOT_DIR}
+BIN_DIR=${SMB3_ROOT}/bin
+ETC_DIR=${SMB3_ROOT}/etc
+STATE_DIR=${SMB3_ROOT}/state
+
+RUNTIME_DIR='{{RUNTIME_DIR}}'
+SBIN_DIR='{{SBIN_DIR}}'
+LIBEXEC_DIR='{{LIBEXEC_DIR}}'
+VOLUMES_BASE='{{VOLUMES_BASE}}'
+DATA_VOLUMES='{{DATA_VOLUMES}}'
+
+TEMPLATE=${ETC_DIR}/smb.conf.template
+RENDERED=${RUNTIME_DIR}/smb.conf
+RUNTIME_STATE=${RUNTIME_DIR}/var
+PIDFILE=${RUNTIME_STATE}/smbd.pid
+MANIFEST=${STATE_DIR}/manifest
+NONWEB_SNAPSHOT=${STATE_DIR}/boot.nonweb

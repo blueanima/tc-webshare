@@ -1,0 +1,60 @@
+# ---------------------------------------------------------------------------
+# smb.conf.template - SMB3 share configuration source of truth.
+#
+# Installed at /mnt/Flash/.tc_smb3/etc/smb.conf.template (persistent, small,
+# credential-free). deploy/smb3_boot_hook.sh renders it at every boot into
+# /mnt/Memory/samba4/smb.conf with the current dkN share path injected.
+#
+# Parameters below are taken verbatim from the device-verified smb.conf
+# (1051 B, SMB 3.1.1 negotiated, read ~38 MB/s / write ~27 MB/s) and from
+# Apple's own TimeCapsuleSMB `service` binary template (fruit/VFS lines).
+# `max smbd processes` is lowered 16 -> 8 to reduce TDB pressure on the
+# 16 MB tmpfs. Sharing is guest-only and carries no secret material.
+#
+# The four placeholders (share path, share name, NetBIOS name and process
+# limit) are replaced by render_smb_conf() at install/boot time.
+# ---------------------------------------------------------------------------
+
+[global]
+    netbios name = {{NETBIOS_NAME}}
+    workgroup = WORKGROUP
+    server string = TIME CAPSULE SMB3 share
+    security = user
+    map to guest = Bad User
+    guest account = root
+    server min protocol = SMB3_00
+    server max protocol = SMB3
+    server signing = off
+    server smb encrypt = off
+    smb3 directory leases = no
+    load printers = no
+    disable spoolss = yes
+    smb ports = 445
+    socket options = TCP_NODELAY
+    private dir = /mnt/Memory/samba4/private
+    pid directory = /mnt/Memory/samba4/var
+    lock directory = /mnt/Memory/samba4/var
+    state directory = /mnt/Memory/samba4/var
+    cache directory = /mnt/Memory/samba4/var
+    log file = /mnt/Memory/samba4/log.smbd
+    log level = 1
+    max log size = 2000
+    max smbd processes = {{MAX_PROCS}}
+    aio read size = 0
+    aio write size = 0
+    read raw = yes
+    write raw = yes
+    deadtime = 30
+    vfs objects = catia fruit streams_xattr acl_xattr xattr_tdb
+    fruit:time machine = yes
+    fruit:metadata = netatalk
+
+[{{SHARE_NAME}}]
+    path = {{SHARE_PATH}}
+    browseable = yes
+    guest ok = yes
+    read only = no
+    force user = root
+    force group = wheel
+    create mask = 0666
+    directory mask = 0777
