@@ -338,10 +338,14 @@ pkill_wcifsfs() {
 # True when TARGET is already our no-op guard. Read only the first 64 bytes
 # with dd so a 10 MB multi-call binary cannot become a giant shell variable.
 guard_file_is_ours() {
-    guard_target=$1
-    [ -f "${guard_target}" ] || return 1
-    guard_sig=$(dd if="${guard_target}" bs=1 count=64 2>/dev/null || true)
-    case "${guard_sig}" in
+    # NOTE: POSIX sh has no `local` guarantee on every firmware shell, so use
+    # deliberately unique names here. Assigning to the caller's `guard_target`
+    # used to make the libexec branch copy the Apple binary onto itself
+    # instead of copying our sbin guard (QA-found bug).
+    gfo_target=$1
+    [ -f "${gfo_target}" ] || return 1
+    gfo_sig=$(dd if="${gfo_target}" bs=1 count=64 2>/dev/null || true)
+    case "${gfo_sig}" in
         *"TC_SMB3 no-op guard"*) return 0 ;;
         *) return 1 ;;
     esac
@@ -379,7 +383,9 @@ install_wcifsfs_guard() {
     if [ -f "${guard_libexec}/wcifsfs" ] && [ "${guard_libexec}/wcifsfs" != "${guard_target}" ]; then
         if ! guard_file_is_ours "${guard_libexec}/wcifsfs"; then
             guard_lex_tmp="${guard_libexec}/.tc_smb3_wcifsfs.$$"
-            cp "${guard_target}" "${guard_lex_tmp}" 2>/dev/null || { warn "cannot stage ${guard_lex_tmp}"; return 0; }
+            # Explicit source path: never rely on a helper having left the
+            # caller's variables untouched (defence in depth for the fix above).
+            cp "${guard_sbin}/wcifsfs" "${guard_lex_tmp}" 2>/dev/null || { warn "cannot stage ${guard_lex_tmp}"; return 0; }
             chmod 0755 "${guard_lex_tmp}" 2>/dev/null || true
             mv -f "${guard_lex_tmp}" "${guard_libexec}/wcifsfs" 2>/dev/null ||
                 { rm -f "${guard_lex_tmp}"; warn "cannot guard ${guard_libexec}/wcifsfs"; }

@@ -64,6 +64,18 @@ file_has_secret_field() {
     return 1
 }
 
+count_matching_lines() {
+    cml_file=$1
+    cml_needle=$2
+    cml_count=0
+    while IFS= read -r cml_line || [ -n "${cml_line}" ]; do
+        case "${cml_line}" in
+            *"${cml_needle}"*) cml_count=$((cml_count + 1)) ;;
+        esac
+    done < "${cml_file}"
+    printf '%s\n' "${cml_count}"
+}
+
 inode_of() {
     set -- $(ls -i "$1")
     printf '%s\n' "$1"
@@ -233,6 +245,24 @@ printf '%s\n' 'ORIGINAL MULTICALL BINARY' > "${TEST_ROOT}/orig_binary"
 ln "${TEST_ROOT}/orig_binary" "${SBIN}/wcifsfs"
 ln "${TEST_ROOT}/orig_binary" "${SBIN}/ACPd"
 orig_inode=$(inode_of "${SBIN}/ACPd")
+
+# QA regression: a pre-existing /usr/libexec/wcifsfs is a hard link of
+# Apple's multi-call binary. It must ALSO receive a real no-op guard, while
+# its siblings (ACPd, wcifsnd) keep both inode and bytes untouched.
+printf '%s\n' 'APPLE MULTICALL BINARY v1' > "${TEST_ROOT}/orig_libexec"
+ln "${TEST_ROOT}/orig_libexec" "${LIBEXEC}/wcifsfs"
+ln "${TEST_ROOT}/orig_libexec" "${LIBEXEC}/ACPd"
+ln "${TEST_ROOT}/orig_libexec" "${LIBEXEC}/wcifsnd"
+libexec_orig_inode=$(inode_of "${LIBEXEC}/ACPd")
+
+# Sentinel proving the root cause: guard_file_is_ours must not overwrite the
+# caller's guard_target variable (POSIX sh has no reliable `local` here).
+sentinel='/sbin/wcifsfs'
+guard_target="${sentinel}"
+guard_file_is_ours "${LIBEXEC}/wcifsfs" || true
+check "guard_file_is_ours does not pollute caller variables" \
+    "[ '${guard_target}' = '${sentinel}' ]"
+
 check "install_wcifsfs_guard succeeds" "install_wcifsfs_guard"
 check "wcifsfs is now the no-op guard" \
     "file_has_text '${SBIN}/wcifsfs' 'TC_SMB3 no-op guard'"
@@ -240,9 +270,27 @@ check "ACPd inode unchanged (no write-through)" \
     "[ '$(inode_of "${SBIN}/ACPd")' = '${orig_inode}' ]"
 check "ACPd content unchanged (no write-through)" \
     "[ '$(sed -n '1p' "${SBIN}/ACPd")' = 'ORIGINAL MULTICALL BINARY' ]"
-check "install_wcifsfs_guard is idempotent" "install_wcifsfs_guard"
 check "wcifsfs guard has a DIFFERENT inode than source" \
     "[ '$(inode_of "${SBIN}/wcifsfs")' != '${orig_inode}' ]"
+
+dd if="${LIBEXEC}/wcifsfs" bs=1 count=64 of="${TEST_ROOT}/libexec.sig" 2>/dev/null
+check "libexec guard signature is in first 64 bytes" \
+    "file_has_text '${TEST_ROOT}/libexec.sig' 'TC_SMB3 no-op guard'"
+check "libexec wcifsfs got exactly one no-op guard signature" \
+    "[ '$(count_matching_lines "${LIBEXEC}/wcifsfs" 'TC_SMB3 no-op guard')' -eq 1 ]"
+check "libexec guard has a DIFFERENT inode than source" \
+    "[ '$(inode_of "${LIBEXEC}/wcifsfs")' != '${libexec_orig_inode}' ]"
+check "libexec ACPd inode unchanged (no write-through)" \
+    "[ '$(inode_of "${LIBEXEC}/ACPd")' = '${libexec_orig_inode}' ]"
+check "libexec wcifsnd inode unchanged (no write-through)" \
+    "[ '$(inode_of "${LIBEXEC}/wcifsnd")' = '${libexec_orig_inode}' ]"
+check "libexec ACPd bytes unchanged" \
+    "[ '$(sed -n '1p' "${LIBEXEC}/ACPd")' = 'APPLE MULTICALL BINARY v1' ]"
+check "libexec wcifsnd bytes unchanged" \
+    "[ '$(sed -n '1p' "${LIBEXEC}/wcifsnd")' = 'APPLE MULTICALL BINARY v1' ]"
+check "install_wcifsfs_guard idempotent with libexec present" "install_wcifsfs_guard"
+check "libexec guard still exactly one signature after rerun" \
+    "[ '$(count_matching_lines "${LIBEXEC}/wcifsfs" 'TC_SMB3 no-op guard')' -eq 1 ]"
 
 # --- 4. pkill_wcifsfs targets only wcifsfs --------------------------------
 check "pkill_wcifsfs succeeds" "pkill_wcifsfs"
