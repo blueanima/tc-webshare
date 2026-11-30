@@ -31,6 +31,17 @@ SCRIPT_DIR=$(CDPATH= cd -- "${tc_script_dir}" && pwd)
 PKG_ROOT=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
 . "${PKG_ROOT}/deploy/smb3_common.sh"
 
+# --refresh-marker only rewrites the boot.sh managed block. It deliberately
+# skips artifact install, volume mount and smbd restart: used on a device
+# that already runs SMB3 but still carries the old SYNCHRONOUS marker.
+REFRESH_MARKER=0
+case "${1:-}" in
+    "") ;;
+    --refresh-marker) REFRESH_MARKER=1 ;;
+    -h|--help) say "usage: $0 [--refresh-marker]"; exit 0 ;;
+    *) die "unknown argument: $1 (usage: $0 [--refresh-marker])" ;;
+esac
+
 # --- configurable paths (env overrides are rehearsal-only, validated below)
 ROOT_DIR=${TC_ROOT_DIR:-/mnt/Flash/.tc_smb3}
 BIN_DIR=${ROOT_DIR}/bin
@@ -52,6 +63,31 @@ PIDFILE=${RUNTIME_STATE}/smbd.pid
 MANIFEST=${STATE_DIR}/manifest
 NONWEB_SNAPSHOT=${STATE_DIR}/boot.nonweb
 BOOT_HOOK=${BIN_DIR}/boot_hook.sh
+SM3_LOG=/mnt/Memory/tc_smb3_hook.log
+
+# The marker must launch the hook IN THE BACKGROUND: diskd (needed by acp
+# diskd.useVolume) is started by the LATER `exec service manager`, so a
+# synchronous hook waits forever and blocks manager from ever starting.
+# Whole block stays inside the same TC_SMB3 markers and is `|| true`.
+make_marker_block() {
+    mmb_out=$1
+    {
+        printf '%s\n' "${SMB3_MARK_BEGIN}"
+        printf '%s\n' '# tc-webshare-smb3: persistent SMB3 share; managed block, do not edit by hand.'
+        printf '%s\n' '# Must stay BEFORE "boot: starting native manager" / the final exec.'
+        printf '%s\n' '# diskd (needed by acp diskd.useVolume) is started by the LATER'
+        printf '%s\n' '# `service manager`, so the hook MUST run in the background: a synchronous'
+        printf '%s\n' '# call here deadlocks. boot.sh runs under set -eu; whole block is || true.'
+        printf '%s\n' '{'
+        printf 'if [ -x %s ]; then\n' "${BOOT_HOOK}"
+        printf '%s\n' '    SM3_LOG=/mnt/Memory/tc_smb3_hook.log'
+        printf '%s\n' '    [ -d /mnt/Memory ] || SM3_LOG=/dev/null'
+        printf '    nohup /bin/sh %s >>"${SM3_LOG}" 2>&1 &\n' "${BOOT_HOOK}"
+        printf '%s\n' 'fi'
+        printf '%s\n' '} || true'
+        printf '%s\n' "${SMB3_MARK_END}"
+    } > "${mmb_out}"
+}
 
 validate_override SBIN_DIR "${SBIN_DIR}" /sbin
 validate_override LIBEXEC_DIR "${LIBEXEC_DIR}" /usr/libexec
@@ -85,6 +121,43 @@ if [ "${sm3_markers}" -eq 2 ]; then
 else
     UPDATE_MODE=0
     say "state: fresh install (Web already uninstalled: TC_WEBSHARE=0)"
+fi
+
+# --- 1b. --refresh-marker: swap an old synchronous block for the new
+#         asynchronous one WITHOUT touching the managed tree or smbd.
+if [ "${REFRESH_MARKER}" -eq 1 ]; then
+    [ "${sm3_markers}" -eq 2 ] ||
+        die "--refresh-marker requires exactly two TC_SMB3 markers (got ${sm3_markers}); run a normal install first"
+    say "=== refreshing TC_SMB3 marker block (async) in ${BOOT_SH} ==="
+    TMP_SCRATCH=${RUNTIME_DIR}/.tc_smb3_scratch
+    mkdir -p "${TMP_SCRATCH}" || die "cannot create scratch dir ${TMP_SCRATCH}"
+    R_NONWEB=${TMP_SCRATCH}/boot.nonweb.refresh.$$
+    R_BLOCK=${TMP_SCRATCH}/boot.block.refresh.$$
+    R_BOOT=${TMP_SCRATCH}/boot.refresh.$$
+    R_NONWEB_NEW=${TMP_SCRATCH}/boot.nonweb.refresh.new.$$
+    nonweb_file "${BOOT_SH}" "${R_NONWEB}"
+    make_marker_block "${R_BLOCK}"
+    # Insert into the ALREADY STRIPPED content: inserting into the original
+    # would leave the old managed block in place and duplicate it.
+    insert_marker_block "${R_NONWEB}" "${R_BLOCK}" "${R_BOOT}"
+    nonweb_file "${R_BOOT}" "${R_NONWEB_NEW}"
+    text_files_equal "${R_NONWEB}" "${R_NONWEB_NEW}" ||
+        die "refresh would change non-SMB3 boot.sh lines; aborting"
+    if [ -f "${NONWEB_SNAPSHOT}" ]; then
+        text_files_equal "${R_NONWEB}" "${NONWEB_SNAPSHOT}" ||
+            die "boot.sh non-SMB3 lines differ from install-time snapshot; aborting"
+    fi
+    [ "$(marker_count "${R_BOOT}")" -eq 2 ] ||
+        die "refreshed boot.sh does not contain exactly two TC_SMB3 markers"
+    chmod u+w "${BOOT_SH}" || die "chmod u+w ${BOOT_SH} failed"
+    cp "${R_BOOT}" "${BOOT_SH}" || die "failed to write ${BOOT_SH}"
+    chmod u-w "${BOOT_SH}" || die "chmod u-w ${BOOT_SH} failed"
+    [ "$(marker_count "${BOOT_SH}")" -eq 2 ] ||
+        die "marker refresh failed (expected exactly two markers after write)"
+    rm -f "${R_NONWEB}" "${R_BLOCK}" "${R_BOOT}" "${R_NONWEB_NEW}"
+    say "TC_SMB3 marker refreshed to async mode; managed tree and running smbd untouched"
+    say "REFRESH OK - next reboot will launch the hook in the background"
+    exit 0
 fi
 
 # --- 2. Flash space gate: only small files go to Flash -------------------
@@ -148,18 +221,7 @@ chmod 0644 "${BIN_DIR}/smb3_paths.sh"
 # --- 6. Insert the TC_SMB3 marker block before the native manager --------
 if [ "${UPDATE_MODE}" -eq 0 ]; then
     say "=== inserting TC_SMB3 marker block into ${BOOT_SH} ==="
-    {
-        printf '%s\n' "${SMB3_MARK_BEGIN}"
-        printf '%s\n' '# tc-webshare-smb3: persistent SMB3 share; managed block, do not edit by hand.'
-        printf '%s\n' '# Must stay BEFORE "boot: starting native manager" / the final exec.'
-        printf '%s\n' '{'
-        printf 'if [ -x %s ]; then\n' "${BOOT_HOOK}"
-        printf '    %s >/dev/null 2>&1 || true\n' "${BOOT_HOOK}"
-        printf '%s\n' 'fi'
-        printf '%s\n' '} || true'
-        printf '%s\n' "${SMB3_MARK_END}"
-    } > "${TMP_BLOCK}"
-
+    make_marker_block "${TMP_BLOCK}"
     insert_marker_block "${BOOT_SH}" "${TMP_BLOCK}" "${TMP_BOOT}"
     chmod u+w "${BOOT_SH}" || die "chmod u+w ${BOOT_SH} failed"
     cp "${TMP_BOOT}" "${BOOT_SH}" || die "failed to write ${BOOT_SH}"
@@ -188,6 +250,8 @@ say "boot.sh non-SMB3 lines unchanged"
     printf 'data_volume=%s\n' "${VOL}"
     printf 'smbd=%s\n' "${SMBD_SRC}"
     printf 'rendered_config=%s\n' "${RENDERED}"
+    printf 'boot_mode=async\n'
+    printf 'sm3_log=%s\n' "${SM3_LOG}"
     printf 'boot_nonweb_snapshot=%s\n' "${NONWEB_SNAPSHOT}"
     printf 'install_time=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf 'unknown')"
 } > "${MANIFEST}"

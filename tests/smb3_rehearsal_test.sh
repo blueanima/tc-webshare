@@ -81,6 +81,20 @@ inode_of() {
     printf '%s\n' "$1"
 }
 
+# First 1-based line number containing NEEDLE; 0 when absent.
+line_of() {
+    lo_file=$1
+    lo_needle=$2
+    lo_n=0
+    while IFS= read -r lo_line || [ -n "${lo_line}" ]; do
+        lo_n=$((lo_n + 1))
+        case "${lo_line}" in
+            *"${lo_needle}"*) printf '%s\n' "${lo_n}"; return 0 ;;
+        esac
+    done < "${lo_file}"
+    printf '0\n'
+}
+
 # V3: the managed block must sit BEFORE the native-manager echo, otherwise
 # boot.sh's final `exec` makes it dead code.
 marker_before_manager() {
@@ -303,6 +317,10 @@ check "install_smb3.sh run #1" "'${PKG_ROOT}/deploy/install_smb3.sh' > '${TEST_R
 check "TC_SMB3 marker count = 2 after install" "[ '$(marker_count "${BOOT_SH}")' -eq 2 ]"
 check "TC_SMB3 block precedes native manager" "marker_before_manager '${BOOT_SH}'"
 check "TC_SMB3 block is || true wrapped" "file_has_text '${BOOT_SH}' '} || true'"
+check "TC_SMB3 marker launches hook in background" \
+    "file_has_text '${BOOT_SH}' 'nohup /bin/sh' && file_has_text '${BOOT_SH}' '2>&1 &'"
+check "TC_SMB3 marker redirects hook log to tmpfs" \
+    "file_has_text '${BOOT_SH}' 'SM3_LOG=/mnt/Memory/tc_smb3_hook.log'"
 check "TC_WEBSHARE marker count = 0 after install" "[ '$(web_marker_count "${BOOT_SH}")' -eq 0 ]"
 nonweb_file "${BOOT_SH}" "${TEST_ROOT}/boot.nonweb.after1"
 check "boot.sh non-marker lines byte-identical after install" \
@@ -311,6 +329,18 @@ cp "${BOOT_SH}" "${TEST_ROOT}/boot.after1"
 check "installed boot hook is executable" "[ -x '${MANAGED}/bin/boot_hook.sh' ]"
 check "boot hook recreates smbd compile-time paths" \
     "file_has_text '${MANAGED}/bin/boot_hook.sh' 'ncalrpc'"
+check "boot hook has bounded dkN wait" \
+    "file_has_text '${MANAGED}/bin/boot_hook.sh' 'MOUNT_RETRIES=1' && file_has_text '${MANAGED}/bin/boot_hook.sh' '-lt 30'"
+HOOK_INSTALLED=${MANAGED}/bin/boot_hook.sh
+HOOK_VOL_LINE=$(line_of "${HOOK_INSTALLED}" 'volume ready:')
+HOOK_GUARD_LINE=$(line_of "${HOOK_INSTALLED}" 'install_wcifsfs_guard || sm3_log')
+HOOK_SMbd_LINE=$(line_of "${HOOK_INSTALLED}" 'retry after re-killing wcifsfs')
+check "boot hook installs wcifsfs guard AFTER volume ready" \
+    "[ '${HOOK_VOL_LINE}' -gt 0 ] && [ '${HOOK_GUARD_LINE}' -gt '${HOOK_VOL_LINE}' ]"
+check "boot hook starts smbd AFTER the guard" \
+    "[ '${HOOK_SMbd_LINE}' -gt '${HOOK_GUARD_LINE}' ]"
+check "boot hook verifies OUR smbd owns 445" \
+    "file_has_text '${MANAGED}/bin/boot_hook.sh' 'FATAL 445 not owned by smbd'"
 check "installed paths file has no unresolved placeholder" \
     "! file_has_text '${MANAGED}/bin/smb3_paths.sh' '{{'"
 check "rendered config installed in runtime dir" "[ -f '${TC_RUNTIME_DIR}/smb.conf' ]"
@@ -326,6 +356,37 @@ check "install_smb3.sh run #2 (update)" "'${PKG_ROOT}/deploy/install_smb3.sh' > 
 check "TC_SMB3 marker count still 2 after update" "[ '$(marker_count "${BOOT_SH}")' -eq 2 ]"
 check "boot.sh byte-identical after update" \
     "text_files_equal '${TEST_ROOT}/boot.after1' '${BOOT_SH}'"
+
+# --- 6b. --refresh-marker replaces an OLD synchronous block ---------------
+REFRESH_BOOT=${TEST_ROOT}/boot.needs_refresh
+{
+    printf '%s\n' '#!/bin/sh'
+    printf '%s\n' 'set -eu'
+    printf '%s\n' "echo 'boot: starting RAM disks'"
+    printf '%s\n' '# >>> TC_SMB3 BEGIN >>>'
+    printf '%s\n' '# tc-webshare-smb3: persistent SMB3 share; managed block, do not edit by hand.'
+    printf '%s\n' '# Must stay BEFORE "boot: starting native manager" / the final exec.'
+    printf '%s\n' '{'
+    printf 'if [ -x %s ]; then\n' "${MANAGED}/bin/boot_hook.sh"
+    printf '    %s >/dev/null 2>&1 || true\n' "${MANAGED}/bin/boot_hook.sh"
+    printf '%s\n' 'fi'
+    printf '%s\n' '} || true'
+    printf '%s\n' '# <<< TC_SMB3 END <<<'
+    printf '%s\n' "echo 'boot: starting native manager'"
+    printf '%s\n' 'exec /mnt/Flash/service manager'
+} > "${REFRESH_BOOT}"
+nonweb_file "${REFRESH_BOOT}" "${TEST_ROOT}/refresh.nonweb.before"
+check "install_smb3.sh --refresh-marker succeeds" \
+    "TC_BOOT_SH='${REFRESH_BOOT}' '${PKG_ROOT}/deploy/install_smb3.sh' --refresh-marker > '${TEST_ROOT}/refresh.log' 2>&1"
+check "refresh keeps exactly two TC_SMB3 markers" "[ '$(marker_count "${REFRESH_BOOT}")' -eq 2 ]"
+check "refreshed block is asynchronous" "file_has_text '${REFRESH_BOOT}' 'nohup /bin/sh'"
+check "refreshed block dropped the old synchronous call" \
+    "! file_has_text '${REFRESH_BOOT}' '>/dev/null 2>&1 || true'"
+nonweb_file "${REFRESH_BOOT}" "${TEST_ROOT}/refresh.nonweb.after"
+check "refresh leaves non-marker lines byte-identical" \
+    "text_files_equal '${TEST_ROOT}/refresh.nonweb.before' '${TEST_ROOT}/refresh.nonweb.after'"
+check "refreshed block still precedes native manager" "marker_before_manager '${REFRESH_BOOT}'"
+check "refresh did not remove the managed tree" "[ -d '${MANAGED}' ]"
 
 # --- 7. Web-marker precondition -------------------------------------------
 WEB_BOOT=${TEST_ROOT}/boot.with_web
