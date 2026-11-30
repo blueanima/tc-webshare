@@ -309,6 +309,8 @@ check "boot.sh non-marker lines byte-identical after install" \
     "text_files_equal '${TEST_ROOT}/boot.nonweb.expected' '${TEST_ROOT}/boot.nonweb.after1'"
 cp "${BOOT_SH}" "${TEST_ROOT}/boot.after1"
 check "installed boot hook is executable" "[ -x '${MANAGED}/bin/boot_hook.sh' ]"
+check "boot hook recreates smbd compile-time paths" \
+    "file_has_text '${MANAGED}/bin/boot_hook.sh' 'ncalrpc'"
 check "installed paths file has no unresolved placeholder" \
     "! file_has_text '${MANAGED}/bin/smb3_paths.sh' '{{'"
 check "rendered config installed in runtime dir" "[ -f '${TC_RUNTIME_DIR}/smb.conf' ]"

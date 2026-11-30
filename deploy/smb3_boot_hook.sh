@@ -42,6 +42,21 @@ VOL=$(mount_data_volume 2>/dev/null) || { warn "no data volume could be mounted"
 mkdir -p "${RUNTIME_DIR}" "${RUNTIME_STATE}" "${RUNTIME_DIR}/private" 2>/dev/null || {
     warn "cannot create runtime dirs under ${RUNTIME_DIR}"; exit 1;
 }
+
+# 3b) smbd 4.25 carries compile-time default paths under /root/tc-netbsd7
+#     (logs, the ncalrpc pipe directory, locks, etc.). The device's root
+#     filesystem is reset from firmware on EVERY boot, so these directories
+#     vanish. Without them smbd aborts with "Failed to create pipe directory
+#     /root/tc-netbsd7/var/run/ncalrpc - No such file or directory" and port
+#     445 never opens. This was found on the FIRST PHYSICAL REBOOT in the
+#     real-device cutover (the benchmark worked only because those paths
+#     had been created by hand). Best effort: a failure here must not stop
+#     the hook, since our smb.conf redirects state to tmpfs anyway.
+for sm3_d in log run/ncalrpc locks cache lib spool; do
+    mkdir -p "/root/tc-netbsd7/var/${sm3_d}" 2>/dev/null || true
+done
+mkdir -p /root/tc-netbsd7/etc 2>/dev/null || true
+
 render_smb_conf "${TEMPLATE}" "${RENDERED}" "${VOL}" || {
     warn "cannot render ${RENDERED}"; exit 1;
 }
