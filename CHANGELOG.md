@@ -1,5 +1,20 @@
 # Changelog / 变更记录
 
+## v2.0.0 — 2026-11-30 — 方向变更：卸载 Web，改用上游官方 SMB3
+
+**重大变更**：真机上已完全卸载 Web 文件共享（8080 关闭、TC_WEBSHARE 钩子移除、managed 树删除、用户数据保留），改用上游官方 [TimeCapsuleSMB](https://github.com/jamesyc/TimeCapsuleSMB) v3.8.9 / Samba 4.25.1 提供 SMB3 共享。本项目此前的 Web 功能（双语界面、上传/新建/移动/删除/改密码）全部仅作历史存档；SMB 共享连接：`smb://192.168.31.44/`，用户名 `admin`（任意用户名），密码为设备管理员密码，共享名 `AirPort磁盘`。
+
+**决策过程**：
+- `docs/storage-performance-research.md`：硬件/固件瓶颈实证、SMB/NFS/AFP 对比、分级提速方案。
+- `docs/nfs-vs-samba-benchmark.md`：NFS 内核路径证伪（nfssvc 未编入）、unfs3 慢 64–120 倍、SMB3 基准实测。
+- `docs/smb3-cutover-design.md`：自研持久化方案（§1–§10）+ 恢复出厂后重评（§11，结论：改用上游官方工具）。
+
+**自研脚本说明**：`deploy/smb3_*.sh`、`install_smb3.sh`、`uninstall_smb3.sh`（本仓库 5 个 commit）是自研持久化切换方案，经 QA 严格验证（三条变砖红线全过、73/73 rehearsal），但**未在真机采用**——真机改用上游官方 `tcapsule deploy`，一次成功。自研脚本仅作方案存档。
+
+**真机结果**：Samba 4.25.1 独占 445（IPv4+IPv6）、开机自启、RAM 认证、Bonjour/Time Machine 完整；实测读 ~30.8 MB/s（原生 17.9，+72%）、写 ~24.6 MB/s（原生 22.9，+7%）；用户数据完好。回滚：`tcapsule uninstall`；SSH 意外关闭时可用 ACP 协议远程重开。
+
+**Direction change**: Web share fully uninstalled on the device; SMB3 now via upstream TimeCapsuleSMB v3.8.9. The in-house `deploy/smb3_*.sh` scripts were validated but not adopted; upstream `tcapsule deploy` was used instead. Research/design docs are archived in `docs/`.
+
 ## v1.0.9 — 2026-11-22 — 网页界面中英文切换 / Bilingual web UI
 
 网页管理界面新增**中文 / English 即时切换**。工具栏末尾的「界面语言 / Language」

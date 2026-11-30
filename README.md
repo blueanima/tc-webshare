@@ -4,6 +4,22 @@
 
 ---
 
+## ⚠️ 当前部署状态 / Current deployment status (2026-11-30)
+
+> **本项目已发生重大方向变更。以下状态优先于本文档其余部分（其余章节为 Web 方案的历史存档）。**
+
+**真机现状**：Web 文件共享**已完全卸载**（8080 关闭，`TC_WEBSHARE` 钩子移除），改由 **[上游 TimeCapsuleSMB](https://github.com/jamesyc/TimeCapsuleSMB) v3.8.9 / Samba 4.25.1** 提供 SMB3 共享。中文/英文双语网页界面、上传/新建文件夹/移动/删除/改密码等功能均已随 Web 一起卸载，代码仅作历史存档。
+
+**连接方式**：`smb://192.168.31.44/`（或 `smb://airport.local/`），用户名 `admin`（任意用户名均可），密码为设备管理员密码，共享名 `AirPort磁盘`。实测吞吐：读 ~30.8 MB/s、写 ~24.6 MB/s（原生 SMB 为读 17.9 / 写 22.9 MB/s）。
+
+**为什么改用上游工具**：本仓库 `deploy/smb3_*.sh` 是自研 SMB3 切换方案（存档于 `docs/smb3-cutover-design.md` §1–§10），曾因老版本 v3.8.1 的已知启动挂起 bug 导致设备黄灯。最终采用上游官方 `tcapsule deploy`（v3.8.9，已修复该 bug，带 `doctor`/`uninstall`/`flash --restore`），一次部署成功。**自研脚本未在真机采用，仅供方案存档**；完整决策过程见 `docs/smb3-cutover-design.md` §11 与 `docs/nfs-vs-samba-benchmark.md`。
+
+**回滚**：`tcapsule uninstall` 回到 Apple 原生 SMB；若 SSH 被关闭，可用 ACP 协议（5009 端口，`set_dbug(0x3000)` + `acRB` 重启）远程重新开启，无需物理接触设备。
+
+**The project has changed direction. This status supersedes the rest of this document (which is a historical archive of the Web approach).** The Web share has been fully uninstalled (port 8080 closed); SMB3 is now provided by **upstream [TimeCapsuleSMB](https://github.com/jamesyc/TimeCapsuleSMB) v3.8.9 / Samba 4.25.1**. Connect via `smb://192.168.31.44/` with username `admin` (any username works) and the device admin password; share name `AirPort磁盘`. Measured: ~30.8 MB/s read, ~24.6 MB/s write. This repo's `deploy/smb3_*.sh` scripts were an in-house approach that was **not adopted on the device** (archived in `docs/`); the upstream tool was used instead after an old-version startup bug caused a device hang. See `docs/smb3-cutover-design.md` §11 for the full decision record.
+
+---
+
 <a id="english"></a>
 
 ## English
