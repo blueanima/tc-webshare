@@ -150,7 +150,7 @@ fi
 say "=== removing managed tree ${ROOT_DIR} ==="
 rm -rf "${ROOT_DIR}" || die "cannot remove ${ROOT_DIR}"
 rm -f "${RUNTIME_DIR}/smb.conf" 2>/dev/null || true
-say "managed tree removed; data under /Volumes/dkN/share/web untouched"
+say "managed tree removed; data under /Volumes/dkN/share/smb3 untouched"
 
 # --- 4. Remove ONLY our wcifsfs guard; keep native binary intact ---------
 if guard_file_is_ours "${SBIN_DIR}/wcifsfs"; then

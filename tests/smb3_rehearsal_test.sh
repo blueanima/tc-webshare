@@ -236,7 +236,7 @@ check "rendered config has no unresolved placeholder" \
 check "rendered config has no credential-looking field" \
     "! file_has_secret_field '${RENDERED_CHECK}'"
 check "rendered config contains injected share path" \
-    "file_has_text '${RENDERED_CHECK}' 'path = ${VOL}/share/web'"
+    "file_has_text '${RENDERED_CHECK}' 'path = ${VOL}/share/smb3'"
 check "rendered config keeps fruit:time machine" \
     "file_has_text '${RENDERED_CHECK}' 'fruit:time machine = yes'"
 
